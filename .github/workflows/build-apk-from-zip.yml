@@ -3,14 +3,14 @@ name: Build AmitAI APK from ZIP
 on:
   push:
     paths:
-      - "AmitAI-Jarvis-WakeWord.zip"
+      - "**.zip"
       - ".github/workflows/build-apk-from-zip.yml"
   workflow_dispatch:
     inputs:
       archive_path:
-        description: "Path of the ZIP uploaded to the repository"
-        required: true
-        default: "AmitAI-Jarvis-WakeWord.zip"
+        description: "Optional path to a ZIP in the repository. Leave blank to auto-detect the only ZIP."
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -23,24 +23,47 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify and extract source ZIP
+      - name: Find, verify and extract source ZIP
         id: source
         shell: bash
+        env:
+          ARCHIVE_PATH: ${{ inputs.archive_path }}
         run: |
           set -euo pipefail
-          ZIP_PATH="${{ inputs.archive_path || 'AmitAI-Jarvis-WakeWord.zip' }}"
-          if [ ! -f "$ZIP_PATH" ]; then
-            echo "::error::ZIP not found: $ZIP_PATH. Upload AmitAI-Jarvis-WakeWord.zip to the repository root first."
-            exit 1
+
+          if [ -n "${ARCHIVE_PATH:-}" ]; then
+            ZIP_PATH="$ARCHIVE_PATH"
+            if [ ! -f "$ZIP_PATH" ] || [[ "${ZIP_PATH,,}" != *.zip ]]; then
+              echo "::error::The supplied path is not an existing ZIP file: $ZIP_PATH"
+              exit 1
+            fi
+          else
+            mapfile -d '' ZIP_FILES < <(find . -maxdepth 1 -type f -iname '*.zip' -print0 | sort -z)
+            if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
+              echo "::error::No ZIP file found in the repository root. Upload any .zip file and run the workflow again."
+              exit 1
+            elif [ "${#ZIP_FILES[@]}" -gt 1 ]; then
+              printf 'Found multiple ZIP files:\n'
+              printf ' - %s\n' "${ZIP_FILES[@]}"
+              echo "::error::More than one ZIP found. Set archive_path in Run workflow to the ZIP you want to build."
+              exit 1
+            fi
+            ZIP_PATH="${ZIP_FILES[0]}"
           fi
+
+          echo "Using source archive: $ZIP_PATH"
+          unzip -tq "$ZIP_PATH"
           mkdir -p "$RUNNER_TEMP/amitai-source"
           unzip -q "$ZIP_PATH" -d "$RUNNER_TEMP/amitai-source"
-          PROJECT_DIR="$(find "$RUNNER_TEMP/amitai-source" -type f -name package.json -printf '%h\n' | head -n 1)"
+
+          PROJECT_DIR="$(find "$RUNNER_TEMP/amitai-source" -type f -name package.json -not -path '*/node_modules/*' -printf '%h\n' | head -n 1)"
           if [ -z "$PROJECT_DIR" ] || [ ! -d "$PROJECT_DIR/android" ] || [ ! -f "$PROJECT_DIR/scripts/fetch-tts.sh" ]; then
-            echo "::error::ZIP does not contain the expected AmitAI React Native Android project."
+            echo "::error::ZIP is valid, but it does not contain the expected AmitAI React Native Android project (package.json, android/, scripts/fetch-tts.sh)."
             exit 1
           fi
+
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "source_zip=$ZIP_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
