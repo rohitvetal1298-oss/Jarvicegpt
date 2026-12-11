@@ -1,12 +1,16 @@
 name: Build AmitAI APK from ZIP
 
 on:
+  push:
+    paths:
+      - "AmitAI-Jarvis-WakeWord.zip"
+      - ".github/workflows/build-apk-from-zip.yml"
   workflow_dispatch:
     inputs:
       archive_path:
         description: "Path of the ZIP uploaded to the repository"
         required: true
-        default: "AmitAI-updated.zip"
+        default: "AmitAI-Jarvis-WakeWord.zip"
 
 permissions:
   contents: read
@@ -24,9 +28,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ZIP_PATH="${{ inputs.archive_path }}"
+          ZIP_PATH="${{ inputs.archive_path || 'AmitAI-Jarvis-WakeWord.zip' }}"
           if [ ! -f "$ZIP_PATH" ]; then
-            echo "::error::ZIP not found: $ZIP_PATH. Upload AmitAI-updated.zip to the repository root first."
+            echo "::error::ZIP not found: $ZIP_PATH. Upload AmitAI-Jarvis-WakeWord.zip to the repository root first."
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/amitai-source"
