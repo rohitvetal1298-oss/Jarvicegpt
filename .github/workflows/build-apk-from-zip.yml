@@ -86,7 +86,7 @@ jobs:
 
       - name: Synchronize ZIP package lockfile
         working-directory: ${{ steps.source.outputs.project_dir }}
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-dev constants-browserify@1.0.0
 
       - name: Install JavaScript dependencies
         working-directory: ${{ steps.source.outputs.project_dir }}
@@ -118,6 +118,7 @@ jobs:
 
           old_block = "if (moduleName === 'crypto') return { type: 'sourceFile', filePath: path.resolve(__dirname, 'shims/crypto.js') };"
           new_block = old_block + "\n        if (moduleName === 'assert' || moduleName === 'node:assert') return { type: 'sourceFile', filePath: path.resolve(__dirname, 'shims/assert.js') };"
+          new_block += "\n        if (moduleName === 'constants' || moduleName === 'node:constants') return { type: 'sourceFile', filePath: require.resolve('constants-browserify') };"
           if source.count(old_block) == 1 and new_block not in source:
               source = source.replace(old_block, new_block, 1)
           elif new_block not in source:
