@@ -96,6 +96,30 @@ jobs:
         working-directory: ${{ steps.source.outputs.project_dir }}
         run: bash scripts/fetch-tts.sh
 
+      - name: Patch Metro resolver for Telegram graceful-fs helper
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("metro.config.js")
+          if not path.is_file():
+              raise SystemExit("metro.config.js is missing from the source ZIP")
+
+          source = path.read_text(encoding="utf-8")
+          old = "|websocket|socks)"
+          new = "|websocket|socks|graceful-fs)"
+          if source.count(old) == 1:
+              path.write_text(source.replace(old, new, 1), encoding="utf-8")
+              print("Added graceful-fs to the Telegram Node-core shim scope.")
+          elif source.count(new) == 1:
+              print("graceful-fs Metro shim is already present.")
+          else:
+              raise SystemExit("Unexpected Metro resolver pattern; refusing to edit.")
+          PY
+
       - name: Build release APK
         working-directory: ${{ steps.source.outputs.project_dir }}/android
         run: |
