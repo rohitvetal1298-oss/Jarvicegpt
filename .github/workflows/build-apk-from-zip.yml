@@ -38,9 +38,10 @@ jobs:
               exit 1
             fi
           else
-            mapfile -d '' ZIP_FILES < <(find . -maxdepth 1 -type f -iname '*.zip' -print0 | sort -z)
+            # Search the repository, not only its root, so ZIPs uploaded into a folder are found too.
+            mapfile -d '' ZIP_FILES < <(find . -type f -iname '*.zip' -not -path './.git/*' -not -path './.github/*' -print0 | sort -z)
             if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
-              echo "::error::No ZIP file found in the repository root. Upload any .zip file and run the workflow again."
+              echo "::error::No ZIP file found anywhere in the repository (excluding .git and .github). Upload the project ZIP to the repository, then run the workflow again."
               exit 1
             elif [ "${#ZIP_FILES[@]}" -gt 1 ]; then
               printf 'Found multiple ZIP files:\n'
