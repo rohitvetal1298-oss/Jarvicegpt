@@ -96,7 +96,7 @@ jobs:
         working-directory: ${{ steps.source.outputs.project_dir }}
         run: bash scripts/fetch-tts.sh
 
-      - name: Patch Metro resolver for Telegram graceful-fs helper
+      - name: Patch Metro resolver for Telegram Node compatibility helpers
         working-directory: ${{ steps.source.outputs.project_dir }}
         shell: bash
         run: |
@@ -109,15 +109,41 @@ jobs:
               raise SystemExit("metro.config.js is missing from the source ZIP")
 
           source = path.read_text(encoding="utf-8")
-          old = "|websocket|socks)"
-          new = "|websocket|socks|graceful-fs)"
-          if source.count(old) == 1:
-              path.write_text(source.replace(old, new, 1), encoding="utf-8")
-              print("Added graceful-fs to the Telegram Node-core shim scope.")
-          elif source.count(new) == 1:
-              print("graceful-fs Metro shim is already present.")
-          else:
-              raise SystemExit("Unexpected Metro resolver pattern; refusing to edit.")
+          old_scope = "|websocket|socks)"
+          new_scope = "|websocket|socks|graceful-fs)"
+          if source.count(old_scope) == 1:
+              source = source.replace(old_scope, new_scope, 1)
+          elif source.count(new_scope) != 1:
+              raise SystemExit("Unexpected Metro resolver scope; refusing to edit.")
+
+          old_block = "if (moduleName === 'crypto') return { type: 'sourceFile', filePath: path.resolve(__dirname, 'shims/crypto.js') };"
+          new_block = old_block + "\\n        if (moduleName === 'assert' || moduleName === 'node:assert') return { type: 'sourceFile', filePath: path.resolve(__dirname, 'shims/assert.js') };"
+          if source.count(old_block) == 1 and new_block not in source:
+              source = source.replace(old_block, new_block, 1)
+          elif new_block not in source:
+              raise SystemExit("Unexpected Metro crypto resolver block; refusing to edit.")
+
+          shim = Path("shims/assert.js")
+          shim.parent.mkdir(parents=True, exist_ok=True)
+          shim.write_text("""// Minimal assertion API for graceful-fs' queue invariant in the React Native bundle.
+          function assert(value, message) {
+            if (!value) throw new Error(message || 'Assertion failed');
+          }
+          assert.ok = assert;
+          assert.equal = function (actual, expected, message) {
+            if (actual != expected) throw new Error(message || ('Expected ' + actual + ' == ' + expected));
+          };
+          assert.strictEqual = function (actual, expected, message) {
+            if (actual !== expected) throw new Error(message || ('Expected ' + actual + ' === ' + expected));
+          };
+          assert.notEqual = function (actual, expected, message) {
+            if (actual == expected) throw new Error(message || ('Expected ' + actual + ' != ' + expected));
+          };
+          assert.fail = function (message) { throw new Error(message || 'Assertion failed'); };
+          module.exports = assert;
+          """, encoding="utf-8")
+          path.write_text(source, encoding="utf-8")
+          print("Scoped graceful-fs and added a behavior-preserving assert shim.")
           PY
 
       - name: Build release APK
