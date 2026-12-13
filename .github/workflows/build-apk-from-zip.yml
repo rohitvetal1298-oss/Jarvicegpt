@@ -86,11 +86,58 @@ jobs:
 
       - name: Synchronize ZIP package lockfile
         working-directory: ${{ steps.source.outputs.project_dir }}
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-dev constants-browserify@1.0.0
+        shell: bash
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+          NPM_CONFIG_FETCH_RETRIES: 5
+          NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: 20000
+          NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: 120000
+        run: |
+          set -euo pipefail
+
+          # Rebuild the lockfile from the ZIP's actual package.json. This adds
+          # missing transitive/direct package records instead of letting npm ci
+          # fail immediately on an incomplete lockfile.
+          for attempt in 1 2 3; do
+            echo "Lockfile synchronization attempt ${attempt}/3"
+            if npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-dev constants-browserify@1.0.0; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Could not synchronize package-lock.json after 3 attempts. Check npm registry/network availability."
+              exit 1
+            fi
+            sleep $((attempt * 15))
+          done
+
+          if [ ! -s package-lock.json ]; then
+            echo "::error::package-lock.json is missing or empty after synchronization."
+            exit 1
+          fi
+
+          node -e "const p=require('./package.json'); const l=require('./package-lock.json'); if (!p.dependencies && !p.devDependencies) process.exit(0); if (!l.packages || !l.packages['']) { console.error('Invalid npm lockfile: root package entry missing'); process.exit(1); } console.log('Lockfile validated; declared dependencies:', Object.keys({...p.dependencies,...p.devDependencies}).length);"
 
       - name: Install JavaScript dependencies
         working-directory: ${{ steps.source.outputs.project_dir }}
-        run: npm ci
+        shell: bash
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+          NPM_CONFIG_FETCH_RETRIES: 5
+          NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: 20000
+          NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: 120000
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            echo "npm ci attempt ${attempt}/3"
+            if npm ci --include=dev --prefer-online --no-audit --no-fund; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep $((attempt * 20))
+            fi
+          done
+          echo "::error::npm ci failed after 3 attempts. Review the first npm error above; persistent EAI_AGAIN/ENOTFOUND indicates a registry/network outage."
+          exit 1
 
       - name: Fetch offline voice runtime assets
         working-directory: ${{ steps.source.outputs.project_dir }}
