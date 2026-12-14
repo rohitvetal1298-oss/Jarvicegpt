@@ -196,9 +196,20 @@ jobs:
 
       - name: Build release APK
         working-directory: ${{ steps.source.outputs.project_dir }}/android
+        shell: bash
         run: |
+          set -euo pipefail
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+
+          # First attempt preserves the normal fast build path and captures the
+          # complete Gradle exception if APK packaging fails.
+          if ./gradlew assembleRelease --no-daemon --stacktrace; then
+            exit 0
+          fi
+
+          echo "::warning::Release packaging failed on the first attempt; cleaning generated outputs and retrying once."
+          ./gradlew clean --no-daemon
+          ./gradlew assembleRelease --no-daemon --stacktrace --rerun-tasks
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
