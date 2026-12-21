@@ -73,10 +73,10 @@ jobs:
         run: |
           set -euo pipefail
           PATCH_FILE="$GITHUB_WORKSPACE/ci/patches/amitai-v142-typescript-fixes.patch"
-          if git -C "$PROJECT_DIR" apply --check "$PATCH_FILE"; then
-            git -C "$PROJECT_DIR" apply "$PATCH_FILE"
+          if (cd "$PROJECT_DIR" && patch -p1 --dry-run < "$PATCH_FILE" >/dev/null 2>&1); then
+            (cd "$PROJECT_DIR" && patch -p1 < "$PATCH_FILE")
             echo "Applied the targeted v142 TypeScript fixes."
-          elif git -C "$PROJECT_DIR" apply --reverse --check "$PATCH_FILE"; then
+          elif (cd "$PROJECT_DIR" && patch -R -p1 --dry-run < "$PATCH_FILE" >/dev/null 2>&1); then
             echo "The selected ZIP already contains the TypeScript fixes."
           else
             echo "::error::The v142 compatibility patch does not match this source ZIP; refusing to apply a partial or unsafe patch."
