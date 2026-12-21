@@ -1,0 +1,147 @@
+--- a/App.tsx
++++ b/App.tsx
+@@ -283,7 +283,7 @@
+   // a live app via getInitialURL arrives via getInitialURL, a live app via the 'url' event. Any other deep link is ignored here.
+   useEffect(() => {
+     let live = true;
+-    const onUrl = (url: string | null) => {
++    const onUrl = (url: string | null | undefined) => {
+       if (!url) return;
+       handleGmailRedirect(url)
+         .then(r => r && live && toast(r.message, r.ok ? 'ok' : 'error'))
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -1,5 +1,17 @@
+ {
+   "extends": "@react-native/typescript-config",
+-  "include": ["**/*.ts", "**/*.tsx"],
+-  "exclude": ["**/node_modules", "**/Pods"]
++  "include": [
++    "**/*.ts",
++    "**/*.tsx"
++  ],
++  "exclude": [
++    "**/node_modules",
++    "**/Pods"
++  ],
++  "compilerOptions": {
++    "types": [
++      "jest",
++      "node"
++    ]
++  }
+ }
+--- a/src/api/openai.ts
++++ b/src/api/openai.ts
+@@ -197,7 +197,7 @@
+     temperature: number;
+     maxTokens: number;
+     stream: boolean;
+-    reasoningEffort?: string;
++    reasoningEffort?: 'off' | 'minimal' | 'low' | 'medium' | 'high';
+     tools?: ToolDef[];
+     simulate429?: boolean;
+   },
+--- a/src/lib/geminiLiveAudioController.ts
++++ b/src/lib/geminiLiveAudioController.ts
+@@ -378,7 +378,7 @@
+             break;
+           } catch (captureError: any) {
+             if (captureError?.code !== 'MIC_RESTARTING' || attempt === 9) throw captureError;
+-            await new Promise(resolve => setTimeout(resolve, 100));
++            await new Promise<void>(resolve => setTimeout(resolve, 100));
+             if (!this.running || this.paused || generation !== this.lifecycleGeneration) return false;
+           }
+         }
+--- a/src/lib/studyMode.ts
++++ b/src/lib/studyMode.ts
+@@ -118,7 +118,7 @@
+   // overnight runs hit per-minute limits: wait and try again instead of giving up
+   const WAIT = [0, 15, 45, 90, 180, 300];
+   for (let a = 0; a < WAIT.length; a++) {
+-    if (WAIT[a]) await new Promise(r => setTimeout(r, WAIT[a] * 1000));
++    if (WAIT[a]) await new Promise<void>(resolve => setTimeout(resolve, WAIT[a] * 1000));
+     try {
+       const r = await generate({ key: key[(w + a) % key.length], model: settings.model, baseUrl: nativeBaseFrom(settings.baseUrl), maxOutputTokens: 16000, parts: [...parts, { text: `Transcribe all text faithfully, no commentary. Begin each page with its own line [p N]; the first page here is N=${c.start}. Mark headings with #.` + (kind === 'pyq' ? ' These are past exam questions: start each question with its exam year in brackets, taken only from the document (write [year ?] if not shown), and keep options with their question.' : '') }] });
+       if (!r.text) throw new Error(r.blocked || 'Khali jawab');
+--- a/src/lib/studyQueue.ts
++++ b/src/lib/studyQueue.ts
+@@ -69,7 +69,7 @@
+ export async function removeQueued(id: string) { await loaded; if (!running) { items = items.filter(i => i.id !== id); await persist(); } }
+ export const stopQueue = () => { stop = true; };
+ 
+-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
++const sleep = (ms: number): Promise<void> => new Promise<void>(resolve => setTimeout(resolve, ms));
+ 
+ /** Run every pending item, one after another. Safe to call twice: the second call does nothing. */
+ export async function runQueue(settings: Settings): Promise<{ done: number; failed: number }> {
+--- a/src/lib/talkAiGpt.ts
++++ b/src/lib/talkAiGpt.ts
+@@ -72,7 +72,7 @@
+ 
+ const wait = (ms: number): Promise<unknown> => NativeModules.AmitFileShare?.sleep
+   ? NativeModules.AmitFileShare.sleep(ms)
+-  : new Promise(resolve => setTimeout(resolve, ms));
++  : new Promise<void>(resolve => setTimeout(resolve, ms));
+ const normalize = normalizeAccessibleText;
+ const anchorOf = (prompt: string) => normalize(prompt).slice(0, 48);
+ 
+--- a/src/lib/talkAiGeminiSession.ts
++++ b/src/lib/talkAiGeminiSession.ts
+@@ -1,4 +1,5 @@
+-import { GeminiLiveAudioController, type GeminiLiveConnectionState, type GeminiLiveControllerCallbacks } from './geminiLiveAudioController';
++import { GeminiLiveAudioController, type GeminiLiveControllerCallbacks } from './geminiLiveAudioController';
++import type { GeminiLiveConnectionState } from './GeminiLiveSessionManager';
+ import { startVoiceCall, stopVoiceCall } from './assistant';
+ import {
+   addTalkAiEvent,
+--- a/src/lib/youtube.ts
++++ b/src/lib/youtube.ts
+@@ -69,7 +69,7 @@
+ }
+ export async function handleYouTubeRedirect(url: string): Promise<{ ok: boolean; message: string } | null> {
+   const r = parseRedirect(url);
+-  if (!isYouTubeState(r?.state)) return null;
++  if (!r || !isYouTubeState(r.state)) return null;
+   let pending: Pending | null = null;
+   try { const raw = await native?.loadJson?.(PENDING); if (raw) pending = JSON.parse(raw); } catch { pending = null; }
+   await native?.saveJson?.(PENDING, '');
+--- a/__tests__/GeminiLiveSessionManager.test.ts
++++ b/__tests__/GeminiLiveSessionManager.test.ts
+@@ -69,7 +69,7 @@
+     await Promise.resolve();
+     expect(sockets[0].sent).toHaveLength(0);
+     resolveSetup({ setup: { systemInstruction: { parts: [{ text: 'fresh memory' }] } } });
+-    await new Promise(r => setImmediate(r));
++    await new Promise<void>(resolve => setImmediate(resolve));
+     expect(JSON.parse(sockets[0].sent[0]).setup.systemInstruction.parts[0].text).toBe('fresh memory');
+     manager.disconnect();
+   });
+--- a/__tests__/LongPdf.test.ts
++++ b/__tests__/LongPdf.test.ts
+@@ -31,7 +31,7 @@
+     const hits: Record<string, number> = {};
+     const complete: Complete = async (key, req) => {
+       hits[key] = (hits[key] ?? 0) + 1;
+-      await new Promise(r => setTimeout(r, 5));
++      await new Promise<void>(resolve => setTimeout(resolve, 5));
+       if (req.json) return { text: outlineJson(7), tokens: 100 };
+       const m = req.prompt.match(/Write ONLY section (\\d+)/);
+       return { text: `## भाग ${m![1]}\\nlorem ipsum dolor sit amet`, tokens: 500 };
+--- a/__tests__/Playbook.test.ts
++++ b/__tests__/Playbook.test.ts
+@@ -1,4 +1,4 @@
+-import { Env, PlaybookDeps, markPrompt, parseMarkReply, runPlaybook } from '../src/lib/playbookCore';
++import { Env, DriftInfo, PlaybookDeps, markPrompt, parseMarkReply, runPlaybook } from '../src/lib/playbookCore';
+ 
+ const ok = (data: any = {}, message = 'ok'): Env => ({ ok: true, status: 'success', message, error_code: null, data });
+ const drift = (step: number): Env => ({ ok: false, status: 'failed', message: 'drift', error_code: 'playbook_drift', data: { step, total: 4, expected_text: 'Download', expected_view_id: 'a:id/dl', screen: { lines: ['[1] Button "Get file"'] } } });
+@@ -24,7 +24,7 @@
+   });
+ 
+   it('repairs ONLY the broken step with one vision call, then resumes from that step', async () => {
+-    const pick = jest.fn(async () => 1);
++    const pick = jest.fn(async (_drift: DriftInfo) => 1);
+     const { d, replays, heals } = deps([drift(2), ok({ steps_done: 2 })], { pickMark: pick });
+     const r = await runPlaybook('exam', d);
+     expect(r).toMatchObject({ ok: true, stepsDone: 4, visionCalls: 1, healedByVision: 1 });
