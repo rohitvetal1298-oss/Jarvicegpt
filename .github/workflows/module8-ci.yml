@@ -1,0 +1,164 @@
+name: AmitAI Module 8 Archive CI
+
+on:
+  push:
+    branches: [main, master, "ci/**"]
+    paths:
+      - "AmitAI-v142-all-fixes.zip"
+      - "AmitAI-v142-module8-all-in-one.zip"
+      - ".github/workflows/module8-ci.yml"
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "AmitAI-v142-all-fixes.zip"
+      - "AmitAI-v142-module8-all-in-one.zip"
+      - ".github/workflows/module8-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: amitai-module8-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Node, Python, workflow and renderer verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CI: "true"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Safely extract the best available source archive
+        id: extract
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+
+          candidates = [
+              (Path("AmitAI-v142-module8-all-in-one.zip"), True),
+              (Path("AmitAI-v142-all-fixes.zip"), False),
+          ]
+          selected = next(((p, is_module8) for p, is_module8 in candidates if p.is_file()), None)
+          if selected is None:
+              raise SystemExit("Neither AmitAI-v142-module8-all-in-one.zip nor AmitAI-v142-all-fixes.zip exists.")
+
+          archive, is_module8 = selected
+          destination = Path(".ci-source")
+          destination.mkdir(exist_ok=True)
+
+          with ZipFile(archive) as zf:
+              bad = [n for n in zf.namelist()
+                     if PurePosixPath(n).is_absolute() or ".." in PurePosixPath(n).parts]
+              if bad:
+                  raise SystemExit(f"Unsafe ZIP path(s): {bad[:5]}")
+              corrupt = zf.testzip()
+              if corrupt:
+                  raise SystemExit(f"Corrupt ZIP member: {corrupt}")
+              zf.extractall(destination)
+
+          project = destination / "AmitAI-main-keyrotation"
+          if not (project / "package.json").is_file():
+              raise SystemExit("Expected AmitAI-main-keyrotation/package.json was not found in the archive.")
+          if not (project / "package-lock.json").is_file():
+              raise SystemExit("package-lock.json is required; refusing to replace npm ci with npm install.")
+
+          has_module8 = (
+              is_module8
+              and (project / "src/lib/ytStudio/index.ts").is_file()
+              and (project / "scripts/render_short.py").is_file()
+              and (project / "tests/test_yt_timing.py").is_file()
+          )
+          with open(Path(__import__("os").environ["GITHUB_OUTPUT"]), "a", encoding="utf-8") as out:
+              out.write(f"root={project.as_posix()}\n")
+              out.write(f"module8={'true' if has_module8 else 'false'}\n")
+              out.write(f"archive={archive.name}\n")
+          print(f"Selected archive: {archive}")
+          print(f"Module 8 source present: {has_module8}")
+          PY
+
+      - name: Report archive coverage
+        if: steps.extract.outputs.module8 != 'true'
+        run: echo "::warning::Module 8 integrated ZIP is not committed in this repository yet. This run verifies the available v142 base archive only; Module 8 Python/renderer checks are skipped."
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.11.0"
+          cache: npm
+          cache-dependency-path: ${{ steps.extract.outputs.root }}/package-lock.json
+
+      - name: Install locked Node dependencies
+        working-directory: ${{ steps.extract.outputs.root }}
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript type check
+        working-directory: ${{ steps.extract.outputs.root }}
+        run: npx tsc --noEmit
+
+      - name: Run complete Jest suite
+        working-directory: ${{ steps.extract.outputs.root }}
+        run: npx jest --runInBand --ci
+
+      - name: Set up Python
+        if: steps.extract.outputs.module8 == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: ${{ steps.extract.outputs.root }}/scripts/requirements-yt.txt
+
+      - name: Install Module 8 Python dependencies
+        if: steps.extract.outputs.module8 == 'true'
+        working-directory: ${{ steps.extract.outputs.root }}
+        run: |
+          python -m pip install -r scripts/requirements-yt.txt
+          python -m pip install pytest PyYAML
+
+      - name: Compile Python modules
+        if: steps.extract.outputs.module8 == 'true'
+        working-directory: ${{ steps.extract.outputs.root }}
+        run: python -m compileall -q scripts
+
+      - name: Run Python regression tests
+        if: steps.extract.outputs.module8 == 'true'
+        working-directory: ${{ steps.extract.outputs.root }}
+        run: python -m pytest -q tests
+
+      - name: Validate all bundled workflow YAML files
+        if: steps.extract.outputs.module8 == 'true'
+        working-directory: ${{ steps.extract.outputs.root }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          files = sorted(Path(".github/workflows").glob("*.yml"))
+          files += sorted(Path(".github/workflows").glob("*.yaml"))
+          if not files:
+              raise SystemExit("No bundled GitHub Actions workflow YAML files found.")
+          for path in files:
+              with path.open(encoding="utf-8") as handle:
+                  yaml.safe_load(handle)
+              print(f"YAML PASS: {path}")
+          print(f"Validated {len(files)} workflow file(s).")
+          PY
+
+      - name: Install offline renderer system dependencies
+        if: steps.extract.outputs.module8 == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-core fonts-noto-extra
+
+      - name: Run offline renderer dry-run
+        if: steps.extract.outputs.module8 == 'true'
+        working-directory: ${{ steps.extract.outputs.root }}
+        run: |
+          python scripts/render_short.py --dry-run --offline-images --offline-voice --storyboard tests/fixtures/sample_storyboard.json
