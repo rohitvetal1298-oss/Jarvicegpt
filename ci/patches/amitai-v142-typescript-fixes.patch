@@ -1,0 +1,78 @@
+--- a/App.tsx
++++ b/App.tsx
+@@ -286 +286 @@
+-    const onUrl = (url: string | null) => {
++    const onUrl = (url: string | null | undefined) => {
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -3,2 +3,14 @@
+-  "include": ["**/*.ts", "**/*.tsx"],
+-  "exclude": ["**/node_modules", "**/Pods"]
++  "include": [
++    "**/*.ts",
++    "**/*.tsx"
++  ],
++  "exclude": [
++    "**/node_modules",
++    "**/Pods"
++  ],
++  "compilerOptions": {
++    "types": [
++      "jest",
++      "node"
++    ]
++  }
+--- a/src/api/openai.ts
++++ b/src/api/openai.ts
+@@ -200 +200 @@
+-    reasoningEffort?: string;
++    reasoningEffort?: 'off' | 'minimal' | 'low' | 'medium' | 'high';
+--- a/src/lib/geminiLiveAudioController.ts
++++ b/src/lib/geminiLiveAudioController.ts
+@@ -381 +381 @@
+-            await new Promise(resolve => setTimeout(resolve, 100));
++            await new Promise<void>(resolve => setTimeout(resolve, 100));
+--- a/src/lib/studyMode.ts
++++ b/src/lib/studyMode.ts
+@@ -121 +121 @@
+-    if (WAIT[a]) await new Promise(r => setTimeout(r, WAIT[a] * 1000));
++    if (WAIT[a]) await new Promise<void>(resolve => setTimeout(resolve, WAIT[a] * 1000));
+--- a/src/lib/studyQueue.ts
++++ b/src/lib/studyQueue.ts
+@@ -72 +72 @@
+-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
++const sleep = (ms: number): Promise<void> => new Promise<void>(resolve => setTimeout(resolve, ms));
+--- a/src/lib/talkAiGpt.ts
++++ b/src/lib/talkAiGpt.ts
+@@ -75 +75 @@
+-  : new Promise(resolve => setTimeout(resolve, ms));
++  : new Promise<void>(resolve => setTimeout(resolve, ms));
+--- a/src/lib/talkAiGeminiSession.ts
++++ b/src/lib/talkAiGeminiSession.ts
+@@ -1 +1,2 @@
+-import { GeminiLiveAudioController, type GeminiLiveConnectionState, type GeminiLiveControllerCallbacks } from './geminiLiveAudioController';
++import { GeminiLiveAudioController, type GeminiLiveControllerCallbacks } from './geminiLiveAudioController';
++import type { GeminiLiveConnectionState } from './GeminiLiveSessionManager';
+--- a/src/lib/youtube.ts
++++ b/src/lib/youtube.ts
+@@ -72 +72 @@
+-  if (!isYouTubeState(r?.state)) return null;
++  if (!r || !isYouTubeState(r.state)) return null;
+--- a/__tests__/GeminiLiveSessionManager.test.ts
++++ b/__tests__/GeminiLiveSessionManager.test.ts
+@@ -72 +72 @@
+-    await new Promise(r => setImmediate(r));   // let the whole async chain settle (independent of how many awaits the manager uses)
++    await new Promise<void>(resolve => setImmediate(resolve));   // let the whole async chain settle (independent of how many awaits the manager uses)
+--- a/__tests__/LongPdf.test.ts
++++ b/__tests__/LongPdf.test.ts
+@@ -34 +34 @@
+-      await new Promise(r => setTimeout(r, 5));
++      await new Promise<void>(resolve => setTimeout(resolve, 5));
+--- a/__tests__/Playbook.test.ts
++++ b/__tests__/Playbook.test.ts
+@@ -1 +1 @@
+-import { Env, PlaybookDeps, markPrompt, parseMarkReply, runPlaybook } from '../src/lib/playbookCore';
++import { Env, DriftInfo, PlaybookDeps, markPrompt, parseMarkReply, runPlaybook } from '../src/lib/playbookCore';
+@@ -27 +27 @@
+-    const pick = jest.fn(async () => 1);
++    const pick = jest.fn(async (_drift: DriftInfo) => 1);

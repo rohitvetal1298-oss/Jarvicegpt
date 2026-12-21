@@ -66,6 +66,23 @@ jobs:
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
           echo "source_zip=$ZIP_PATH" >> "$GITHUB_OUTPUT"
 
+      - name: Apply v142 TypeScript fixes to extracted source
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
+        run: |
+          set -euo pipefail
+          PATCH_FILE="$GITHUB_WORKSPACE/ci/patches/amitai-v142-typescript-fixes.patch"
+          if (cd "$PROJECT_DIR" && patch -p1 --dry-run < "$PATCH_FILE" >/dev/null 2>&1); then
+            (cd "$PROJECT_DIR" && patch -p1 < "$PATCH_FILE")
+            echo "Applied the targeted v142 TypeScript fixes."
+          elif (cd "$PROJECT_DIR" && patch -R -p1 --dry-run < "$PATCH_FILE" >/dev/null 2>&1); then
+            echo "The selected ZIP already contains the TypeScript fixes."
+          else
+            echo "::error::The v142 compatibility patch does not match this source ZIP; refusing to apply a partial or unsafe patch."
+            exit 1
+          fi
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -139,6 +156,69 @@ jobs:
           done
           echo "::error::npm ci failed after 3 attempts. Review the first npm error above; persistent EAI_AGAIN/ENOTFOUND indicates a registry/network outage."
           exit 1
+
+      # Keep the existing APK build flow, but fail early on JS type/test regressions.
+      - name: TypeScript type check
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        run: npx tsc --noEmit
+
+      - name: Run complete Jest suite
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        run: npx jest --runInBand --ci
+
+      # Module 8 adds Python automation/rendering helpers. Run these checks when
+      # the selected ZIP contains those files; legacy ZIPs still build normally.
+      - name: Set up Python for project checks
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compile Python helper modules
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d scripts ]; then
+            python -m compileall -q scripts
+          else
+            echo "No scripts/ directory in selected archive; Python compile check skipped."
+          fi
+
+      - name: Install Python test and YAML validators
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        run: python -m pip install --disable-pip-version-check pytest PyYAML
+
+      - name: Run Python regression tests when present
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if find tests -maxdepth 2 -type f -name 'test_*.py' -print -quit 2>/dev/null | grep -q .; then
+            python -m pytest -q tests
+          else
+            echo "No Python test_*.py files found; Python pytest check skipped."
+          fi
+
+      - name: Validate bundled GitHub Actions workflow YAML
+        working-directory: ${{ steps.source.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          workflow_dir = Path(".github/workflows")
+          files = sorted(workflow_dir.glob("*.yml")) + sorted(workflow_dir.glob("*.yaml"))
+          if not files:
+              print("No bundled workflow YAML files found; YAML validation skipped.")
+          else:
+              for path in files:
+                  with path.open(encoding="utf-8") as handle:
+                      yaml.safe_load(handle)
+                  print(f"YAML PASS: {path}")
+              print(f"Validated {len(files)} workflow YAML file(s).")
+          PY
 
       - name: Fetch offline voice runtime assets
         working-directory: ${{ steps.source.outputs.project_dir }}
